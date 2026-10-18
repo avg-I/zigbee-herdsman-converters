@@ -1313,6 +1313,36 @@ const tzLocal = {
             return {state: {[key]: value}};
         },
     } satisfies Tz.Converter,
+    // biome-ignore lint/style/useNamingConvention: ignored using `--suppress`
+    TS0224_1_light: {
+        key: ["light"],
+        convertSet: async (entity, key, value, meta) => {
+            const state = utils.getFromLookup(value, {on: "on", off: "off", toggle: "toggle"} as const);
+            await entity.command("genOnOff", state, {}, utils.getOptions(meta.mapped, entity));
+            if (state === "toggle") {
+                return meta.state.light ? {state: {light: meta.state.light === "OFF" ? "ON" : "OFF"}} : {};
+            }
+            return {state: {light: state.toUpperCase()}};
+        },
+        convertGet: async (entity, key, meta) => {
+            await entity.read("genOnOff", ["onOff"]);
+        },
+    } satisfies Tz.Converter,
+    // biome-ignore lint/style/useNamingConvention: ignored using `--suppress`
+    TS0224_1_warning: {
+        key: ["warning"],
+        convertSet: async (entity, key, value, meta) => {
+            const mode = utils.getFromLookup((value as KeyValueAny).mode, {stop: 0, sound: 1, light: 2, "sound+light": 3});
+            // The device only honours the warning mode bits of startwarninginfo; the remaining payload is ignored.
+            // Duration comes from the maxDuration attribute, sound and strobe characteristics are fixed.
+            await entity.command(
+                "ssIasWd",
+                "startWarning",
+                {startwarninginfo: mode << 4, warningduration: 0, strobedutycycle: 0, strobelevel: 0},
+                utils.getOptions(meta.mapped, entity),
+            );
+        },
+    } satisfies Tz.Converter,
     temperature_unit: {
         key: ["temperature_unit"],
         convertSet: async (entity, key, value, meta) => {
@@ -1808,6 +1838,16 @@ const coverPositionInvertedLimitsSet: Tuya.ValueConverterSingle = {
 };
 
 const fzLocal = {
+    // biome-ignore lint/style/useNamingConvention: ignored using `--suppress`
+    TS0224_1_light: {
+        cluster: "genOnOff",
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            if (msg.data.onOff !== undefined) {
+                return {light: msg.data.onOff === 1 ? "ON" : "OFF"};
+            }
+        },
+    } satisfies Fz.Converter<"genOnOff", undefined, ["attributeReport", "readResponse"]>,
     // FUT035Z+ (_TZB210_ue01a0s2) reports RF color temperature changes
     // as raw lightingColorCtrl frames without updating colorTemperature.
     FUT035ZrfColorTemp: {
@@ -18912,6 +18952,35 @@ export const definitions: DefinitionWithExtend[] = [
                     e.enum("volume", ea.STATE_SET, ["mute", "low", "medium", "high"]).withDescription("Volume of the alarm"),
                 ],
                 toZigbee: [tzLocal.TS0224],
+                isModernExtend: true,
+            },
+        ],
+    },
+    {
+        fingerprint: tuya.fingerprint("TS0224", ["_TZ3000_c2yscrj8"]),
+        model: "TS0224_1",
+        vendor: "Tuya",
+        description: "Smart light & sound siren",
+        extend: [
+            m.forcePowerSource({powerSource: "DC Source"}),
+            m.iasZoneAlarm({zoneType: "alarm", zoneAttributes: ["alarm_1"]}),
+            m.iasWarningMaxDuration({max: 3600}),
+            {
+                exposes: [
+                    e
+                        .warning()
+                        .removeFeature("level")
+                        .removeFeature("strobe")
+                        .removeFeature("strobe_level")
+                        .removeFeature("strobe_duty_cycle")
+                        .removeFeature("duration")
+                        .removeFeature("mode")
+                        .withFeature(e.enum("mode", ea.SET, ["stop", "sound", "light", "sound+light"]).withDescription("Mode of the warning")),
+                    e.binary("light", ea.ALL, "ON", "OFF").withValueToggle("TOGGLE").withDescription("Turn the light of the alarm ON/OFF"),
+                ],
+                fromZigbee: [fzLocal.TS0224_1_light],
+                toZigbee: [tzLocal.TS0224_1_warning, tzLocal.TS0224_1_light],
+                configure: [m.setupConfigureForReading("ssIasWd", ["maxDuration"]), m.setupConfigureForReading("genOnOff", ["onOff"])],
                 isModernExtend: true,
             },
         ],
