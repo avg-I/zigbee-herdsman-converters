@@ -2013,6 +2013,49 @@ export function iasZoneAlarm(args: IasArgs): ModernExtend {
     return {fromZigbee, exposes, isModernExtend: true, ...(configure && {configure})};
 }
 
+export interface IasWarningMaxDurationArgs {
+    min?: number;
+    max?: number;
+}
+const iasWarningMaxDurationExpose = (args: IasWarningMaxDurationArgs) =>
+    e
+        .numeric("max_duration", ea.ALL)
+        .withUnit("s")
+        .withValueMin(args.min ?? 0)
+        .withValueMax(args.max ?? 65534)
+        .withDescription("Max duration in seconds of the alarm");
+
+export function iasWarningMaxDuration(args: IasWarningMaxDurationArgs = {}): ModernExtend {
+    const exposes: Expose[] = [iasWarningMaxDurationExpose(args)];
+
+    const fromZigbee = [
+        {
+            cluster: "ssIasWd",
+            type: ["attributeReport", "readResponse"],
+            convert: (model, msg, publish, options, meta) => {
+                const result: KeyValueAny = {};
+                if (msg.data.maxDuration !== undefined) result.max_duration = msg.data.maxDuration;
+                return result;
+            },
+        } satisfies Fz.Converter<"ssIasWd", undefined, ["attributeReport", "readResponse"]>,
+    ];
+
+    const toZigbee: Tz.Converter[] = [
+        {
+            key: ["max_duration"],
+            convertSet: async (entity, key, value, meta) => {
+                await entity.write("ssIasWd", {maxDuration: value as number});
+                return {state: {max_duration: value}};
+            },
+            convertGet: async (entity, key, meta) => {
+                await entity.read("ssIasWd", ["maxDuration"]);
+            },
+        },
+    ];
+
+    return {exposes, fromZigbee, toZigbee, isModernExtend: true};
+}
+
 export interface IasWarningArgs {
     reversePayload?: boolean;
     maxDuration?: boolean | {min?: number; max?: number};
@@ -2035,41 +2078,12 @@ export function iasWarning(args: IasWarningArgs = {}): ModernExtend {
     ];
 
     const maxDurationArgs = typeof maxDuration === "object" ? maxDuration : {};
-    if (maxDuration) {
-        exposes.push(
-            e
-                .numeric("max_duration", ea.ALL)
-                .withUnit("s")
-                .withValueMin(maxDurationArgs.min ?? 0)
-                .withValueMax(maxDurationArgs.max ?? 65534)
-                .withDescription("Max duration in seconds of the alarm"),
-        );
+    const maxDurationExtend = maxDuration ? iasWarningMaxDuration(maxDurationArgs) : undefined;
+    if (maxDurationExtend) {
+        exposes.push(iasWarningMaxDurationExpose(maxDurationArgs));
     }
 
-    const fromZigbee = maxDuration
-        ? [
-              {
-                  cluster: "ssIasWd",
-                  type: ["attributeReport", "readResponse"],
-                  convert: (model, msg, publish, options, meta) => {
-                      const result: KeyValueAny = {};
-                      if (msg.data.maxDuration !== undefined) result.max_duration = msg.data.maxDuration;
-                      return result;
-                  },
-              } satisfies Fz.Converter<"ssIasWd", undefined, ["attributeReport", "readResponse"]>,
-          ]
-        : [];
-
-    const maxDurationConverter: Tz.Converter = {
-        key: ["max_duration"],
-        convertSet: async (entity, key, value, meta) => {
-            await entity.write("ssIasWd", {maxDuration: value as number});
-            return {state: {max_duration: value}};
-        },
-        convertGet: async (entity, key, meta) => {
-            await entity.read("ssIasWd", ["maxDuration"]);
-        },
-    };
+    const fromZigbee = maxDurationExtend?.fromZigbee ?? [];
 
     const toZigbee: Tz.Converter[] = [
         {
@@ -2113,7 +2127,7 @@ export function iasWarning(args: IasWarningArgs = {}): ModernExtend {
                 await entity.command("ssIasWd", "startWarning", payload, getOptions(meta.mapped, entity));
             },
         },
-        ...(maxDuration ? [maxDurationConverter] : []),
+        ...(maxDurationExtend?.toZigbee ?? []),
     ];
 
     return {fromZigbee, toZigbee, exposes, isModernExtend: true};
